@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>تحدي التخمين المشترك</title>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background: #121212; color: #fff; text-align: center; margin: 0; padding: 20px; }
+        .container { max-width: 650px; margin: auto; background: #1e1e1e; padding: 25px; border-radius: 15px; border: 1px solid #333; }
+        button { background: #e50914; color: white; padding: 12px 24px; border: none; border-radius: 6px; cursor: pointer; font-size: 16px; font-weight: bold; }
+        input { padding: 12px; font-size: 16px; border-radius: 6px; border: 1px solid #444; background: #2b2b2b; color: white; text-align: center; margin: 5px; }
+        .hidden { display: none; }
+        
+        .scoreboard { display: flex; justify-content: space-around; background: #282828; padding: 15px; border-radius: 10px; margin-bottom: 15px; font-size: 18px; font-weight: bold; }
+        .player-score { padding: 5px 10px; border-radius: 5px; }
+        .host-color { border-left: 4px solid #3498db; }
+        .guest-color { border-left: 4px solid #e74c3c; }
+
+        .status-box { background: #2c3e50; color: #f1c40f; font-size: 18px; padding: 12px; border-radius: 8px; margin: 15px 0; font-weight: bold; min-height: 25px; }
+        
+        .turn-highlight { font-size: 18px; font-weight: bold; margin: 10px 0; padding: 8px; border-radius: 5px; }
+        .my-turn { background: #2ed573; color: black; }
+        .not-my-turn { background: #ff4757; color: white; }
+        img { max-width: 100%; max-height: 320px; border-radius: 10px; border: 2px solid #444; margin-top: 10px; }
+
+        .game-over-screen { background: #000; position: fixed; top:0; left:0; width:100%; height:100%; display:flex; flex-direction:column; justify-content:center; align-items:center; z-index:9999; }
+        .crown { font-size: 100px; margin-bottom: -20px; animation: bounce 1s infinite alternate; }
+        @keyframes bounce { from { transform: translateY(0); } to { transform: translateY(-10px); } }
+    </style>
+</head>
+<body>
+
+<div id="game-over-page" class="game-over-screen hidden">
+    <div class="crown">👑</div>
+    <h1 style="color: #f1c40f; font-size: 45px;" id="winner-name">اسم الفائز</h1>
+    <h2 style="color: #fff;" id="final-scores">النقاط النهائية</h2>
+    <button onclick="window.location.reload()" style="background:#2ed573;">اللعب مجدداً 🔄</button>
+</div>
+
+<div class="container">
+    <h1>🎮 تحدي التخمين المشترك 🎮</h1>
+    
+    <div id="setup-screen">
+        <input type="text" id="username-input" placeholder="اكتب اسمك المستعار هنا" style="width:80%; font-size:18px;"><br><br>
+        <button onclick="createRoom()">صناعة غرفة (Host)</button>
+        <br><br>
+        <input type="text" id="room-input" placeholder="أدخل رقم الغرفة">
+        <button onclick="joinRoom()">انضمام للغرفة</button>
+    </div>
+
+    <div id="game-screen" class="hidden">
+        <div class="scoreboard">
+            <div class="player-score host-color">👑 <span id="h-name-txt">--</span>: <span id="h-score-txt">0</span></div>
+            <div id="room-id-txt" style="color: #aaa;">غرفة: --</div>
+            <div class="player-score guest-color">⚔️ <span id="p-name-txt">--</span>: <span id="p-score-txt">0</span></div>
+        </div>
+
+        <div style="background:#282828; padding: 5px; border-radius:5px; font-weight:bold;">
+            الفئة: <span id="category-text" style="color:#2ed573;">--</span> | الجولة: <span id="round-title">1</span>/10 | الوقت: <span id="timer-text" style="color:#ff4757;">30</span>ث
+        </div>
+
+        <div id="status-display" class="status-box">بانتظار دخول الطرف الآخر لبدء المتعة...</div>
+        <div id="turn-status" class="turn-highlight">جاري تجهيز الساحة...</div>
+        
+        <img id="game-image" src="" alt="صورة التخمين">
+        
+        <div id="chat-area" style="margin-top:20px;">
+            <input type="text" id="message-input" placeholder="خمن صورة خصمك هنا..." style="width:60%;">
+            <button onclick="sendMessage()">إرسال التخمين</button>
+        </div>
+    </div>
+</div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+    const socket = io();
+    let currentRoom = null;
+    let timerInterval = null;
+    let canPlay = false;
+
+    function getMyName() {
+        return document.getElementById('username-input').value.trim() || "لاعب";
+    }
+
+    function createRoom() { 
+        socket.emit('hostCreateRoom', { name: getMyName() }); 
+    }
+    
+    function joinRoom() {
+        const room = document.getElementById('room-input').value.trim();
+        if(room) { 
+            currentRoom = room; 
+            socket.emit('playerJoinRoom', { room: room, name: getMyName() }); 
+        }
+    }
+
+    socket.on('roomCreated', (roomId) => {
+        currentRoom = roomId;
+        document.getElementById('setup-screen').classList.add('hidden');
+        document.getElementById('game-screen').classList.remove('hidden');
+        document.getElementById('room-id-txt').innerText = `غرفة: ${roomId}`;
+    });
+
+    socket.on('gameStartedSuccessfully', () => {
+        document.getElementById('setup-screen').classList.add('hidden');
+        document.getElementById('game-screen').classList.remove('hidden');
+    });
+
+    socket.on('startRoundData', (data) => {
+        document.getElementById('game-image').src = data.image;
+        document.getElementById('round-title').innerText = data.round;
+        document.getElementById('category-text').innerText = data.category;
+        
+        document.getElementById('h-name-txt').innerText = data.hName;
+        document.getElementById('h-score-txt').innerText = data.hScore;
+        document.getElementById('p-name-txt').innerText = data.pName;
+        document.getElementById('p-score-txt').innerText = data.pScore;
+
+        canPlay = data.myTurn;
+        const status = document.getElementById('turn-status');
+        const inputField = document.getElementById('message-input');
+        
+        if(canPlay) {
+            status.innerText = "🔴 دورك الآن! اكتب تخمينك بسرعة!";
+            status.className = "turn-highlight my-turn";
+            inputField.disabled = false;
+            startTimer();
+        } else {
+            status.innerText = "⏳ دور الخصم حالياً... انتظر تفكيره";
+            status.className = "turn-highlight not-my-turn";
+            inputField.disabled = true;
+            clearInterval(timerInterval);
+            document.getElementById('timer-text').innerText = "--";
+        }
+    });
+
+    function startTimer() {
+        clearInterval(timerInterval);
+        let timeLeft = 30;
+        document.getElementById('timer-text').innerText = timeLeft;
+        timerInterval = setInterval(() => {
+            timeLeft--;
+            document.getElementById('timer-text').innerText = timeLeft;
+            if(timeLeft <= 0) {
+                clearInterval(timerInterval);
+                socket.emit('gameAction', { action: 'chat', room: currentRoom, text: "انتهى الوقت" });
+            }
+        }, 1000);
+    }
+
+    function sendMessage() {
+        if(!canPlay) return;
+        const text = document.getElementById('message-input').value.trim();
+        if(text !== "") {
+            socket.emit('gameAction', { action: 'chat', room: currentRoom, text: text });
+            document.getElementById('message-input').value = '';
+        }
+    }
+
+    socket.on('statusUpdate', (data) => {
+        document.getElementById('status-display').innerText = data.text;
+    });
+
+    socket.on('gameOver', (data) => {
+        clearInterval(timerInterval);
+        document.getElementById('winner-name').innerText = `البطل الفائز: ${data.winner}`;
+        document.getElementById('final-scores').innerText = data.scoreText;
+        document.getElementById('game-over-page').classList.remove('hidden');
+    });
+</script>
+</body>
+</html>
